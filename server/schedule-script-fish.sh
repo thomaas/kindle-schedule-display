@@ -11,7 +11,8 @@ SCHEDULE_SCRIPT=/home/pi/kindle-weather-display/scheduleScript/schedule-script.p
 cd "$(dirname "$0")"
 
 # The fish is named after the lessons of the day, cancelled ones with "non"
-# ("Nonmathematicus musicus biologicus"), so every timetable gets its own fish.
+# plus a latin epithet ("Musicus nonmathematicus maculatus"), picked at random
+# per date, so every day gets its own fish.
 # Without lessons (holidays) fishdraw picks a random fish with a random name.
 FISH_NAME=$(python3 "$SCHEDULE_SCRIPT" --fish-name --no-weather)
 

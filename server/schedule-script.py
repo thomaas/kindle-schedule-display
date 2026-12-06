@@ -21,6 +21,7 @@ import configparser
 import datetime
 import json
 import os
+import random
 import re
 import sys
 from xml.sax.saxutils import escape
@@ -295,18 +296,39 @@ def fish_word(subject):
     return latinize(subject)
 
 
-def fish_name(rows):
-    # "Nonmathematicus musicus biologicus" - at most three names from the day's
-    # lessons, cancelled ones first and with the prefix "non". Empty without
-    # lessons (holidays), fishdraw then picks a random fish.
-    words = []
-    for row in sorted(rows, key=lambda row: not row['cancelled']):
+# Latin epithet added to every fish name, for more variety
+FISH_EPITHETS = [
+    'vulgaris', 'maculatus', 'pictus', 'striatus', 'minor', 'major', 'rex',
+    'longus', 'brevis', 'magnus', 'parvus', 'gracilis', 'robustus', 'velox',
+    'tardus', 'somnolentus', 'curiosus', 'diligens', 'piger', 'sapiens',
+    'ridens', 'mirabilis', 'nobilis', 'rarus', 'lunaris', 'solaris',
+    'matutinus', 'hibernus', 'aestivus', 'splendens',
+]
+
+
+def fish_name(rows, day):
+    # "Musicus nonmathematicus maculatus" - one or two names from the day's
+    # lessons (cancelled ones with the prefix "non") plus a latin epithet.
+    # The fish is drawn from its name, so everything is picked at random
+    # (seeded by the date) to get a new fish every day, even when the same
+    # lesson is cancelled week after week. A cancelled lesson is always part
+    # of the name. Empty without lessons (holidays), fishdraw then picks a
+    # random fish.
+    rng = random.Random(day.isoformat())
+    words = {}
+    for row in rows:
         word = fish_word(row['subject'])
-        if word and word not in [w for _, w in words]:
-            words.append((row['cancelled'], word))
+        if word:
+            words[word] = words.get(word, False) or row['cancelled']
     if not words:
         return ''
-    name = ' '.join(('non' if cancelled else '') + word for cancelled, word in words[:3])
+    cancelled = [word for word in words if words[word]]
+    others = [word for word in words if not words[word]]
+    rng.shuffle(cancelled)
+    rng.shuffle(others)
+    picked = (cancelled[:1] + others + cancelled[1:])[:rng.choice((1, 2))]
+    rng.shuffle(picked)
+    name = ' '.join([('non' if words[word] else '') + word for word in picked] + [rng.choice(FISH_EPITHETS)])
     return name[0].upper() + name[1:]
 
 
@@ -503,7 +525,7 @@ def main():
         body = render_error(str(e))
 
     if args.fish_name:
-        print(fish_name(rows))
+        print(fish_name(rows, day))
         return
 
     # The weather is optional: without it the schedule is still shown
