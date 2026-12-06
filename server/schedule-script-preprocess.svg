@@ -3,7 +3,8 @@
 <rect x="0" y="0" width="800" height="600" fill="white"/>
 
 <!-- Margin of about 0.5 cm (33 px at 167 dpi) at the top and left for the passe-partout,
-     the content is scaled down to keep its proportions -->
+     the content is scaled down to keep its proportions. The passe-partout also covers
+     about 4 mm (26 px) at the bottom, so lessons and footer end above that -->
 <g transform="translate(33 33) scale(0.945)">
 
 <!-- Header -->
@@ -22,7 +23,7 @@ LESSON_ROWS
 </g>
 
 <!-- Footer -->
-<text x="790" y="590" font-size="14" fill="#555555" text-anchor="end">Stand: UPDATED</text>
+<text x="790" y="565" font-size="14" fill="#555555" text-anchor="end">Stand: UPDATED</text>
 
 </g>
 

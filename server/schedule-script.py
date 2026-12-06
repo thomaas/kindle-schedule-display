@@ -19,7 +19,6 @@ import argparse
 import codecs
 import configparser
 import datetime
-import hashlib
 import json
 import os
 import re
@@ -30,7 +29,7 @@ import requests
 
 API_BASE_URL = 'https://login.schulmanager-online.de'
 WEATHER_API_URL = 'https://api.open-meteo.com/v1/forecast'
-FALLBACK_BUNDLE_VERSION = '3505280ee7'
+FALLBACK_BUNDLE_VERSION = '42a2900d25'
 
 DAYS_OF_WEEK = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag']
 
@@ -65,13 +64,21 @@ def load_config():
 #
 
 def fetch_bundle_version(session):
-    # The API expects the version hash of the current web app bundle
+    # The API expects the version hash of the current web app bundle,
+    # which lives in one of the lazily loaded chunks of the main script
     try:
         html = session.get(API_BASE_URL, timeout=30).text
-        for js_path in re.findall(r'src="(/[^"]*\.js[^"]*)"', html):
-            js = session.get(API_BASE_URL + js_path, timeout=30)
-            if js.status_code == 200:
-                match = re.search(r'bundleVersion["\s:]+["\']([a-f0-9]{8,})["\']', js.text)
+        for js_path in re.findall(r'src="/?([^"]*\.js)"', html):
+            main = session.get(API_BASE_URL + '/' + js_path, timeout=30).text
+            base = js_path.rsplit('/', 1)[0]
+            chunks = sorted(set(re.findall(r'"\./(chunk-[A-Z0-9]+\.js)"', main)))
+            for chunk in [js_path.rsplit('/', 1)[-1]] + chunks:
+                js = main if chunk in js_path else \
+                    session.get(API_BASE_URL + '/' + base + '/' + chunk, timeout=30).text
+                var = re.search(r'bundleVersion:\s*([\w$]+)', js)
+                if not var:
+                    continue
+                match = re.search(r'(?<![\w$])' + re.escape(var.group(1)) + r'\s*=\s*"([a-f0-9]{8,})"', js)
                 if match:
                     return match.group(1)
     except requests.RequestException:
@@ -80,20 +87,9 @@ def fetch_bundle_version(session):
 
 
 def login(session, email, password):
-    salt = session.post(API_BASE_URL + '/api/get-salt',
-                        json={'emailOrUsername': email, 'mobileApp': False}, timeout=30)
-    salt.raise_for_status()
-    salt = salt.json()
-    if isinstance(salt, dict):
-        salt = salt.get('salt', '')
-
-    # PBKDF2-SHA512, 99999 iterations, 512 byte output (as in the web app)
-    salted_hash = hashlib.pbkdf2_hmac('sha512', password.encode('utf-8'), salt.encode('utf-8'),
-                                      99999, dklen=512).hex()
-
     resp = session.post(API_BASE_URL + '/api/login',
                         json={'emailOrUsername': email, 'password': password,
-                              'hash': salted_hash, 'mobileApp': False}, timeout=30)
+                              'mobileApp': False}, timeout=30)
     resp.raise_for_status()
     data = resp.json()
     token = data.get('jwt') or data.get('token')
@@ -342,7 +338,7 @@ def render_rows(rows):
         return '<text x="400" y="330" font-size="48" text-anchor="middle">Kein Unterricht</text>'
 
     top = 120
-    row_height = min(48, 440 // len(rows))
+    row_height = min(48, 420 // len(rows))
     font_size = min(30, int(row_height * 0.62))
     out = []
     for i, row in enumerate(rows):

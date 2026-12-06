@@ -25,6 +25,7 @@ SUSPEND=1            # 1 = suspend to RAM between updates, 0 = plain sleep (WiFi
 WIFI_TIMEOUT=45      # seconds to wait for a WiFi connection
 MAX_FAILURES=3       # show error image after this many failed fetches in a row
 LOW_BATTERY=20       # show a charging hint below this battery level (percent)
+EMPTY_BATTERY=5      # show a full-screen "please charge" image below this level
 EINK_SETTLE=5        # seconds to let the e-ink refresh finish before suspending
 
 LOG=$DIR/schedule.log
@@ -143,21 +144,78 @@ update_display() {
 	fi
 }
 
-# Overlay a charging hint at the bottom right when the battery is low
-show_battery_warning() {
+# Draw a pre-rotated tile (see make-battery-images.py). eips always draws
+# at the bottom left corner, the tiles are padded to their position.
+draw_tile() {
+	eips -g "$DIR/battery/$1.png" > /dev/null
+}
+
+# Battery level (percent) and charging state (1/0) into $batt and $charging.
+# powerd is stopped by init-schedule.sh, so lipc usually has no answer;
+# fall back to gasgauge-info and the battery driver's sysfs files.
+YOSHI=/sys/devices/system/yoshi_battery/yoshi_battery0
+
+read_battery() {
 	batt=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
-	charging=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)
-	[ -z "$batt" ] && return
-	if [ "$batt" -lt $LOW_BATTERY ] && [ "$charging" != "1" ]; then
-		msg="Akku ${batt}% - bitte laden"
-		eips $((50 - ${#msg})) 39 "$msg"
-		battery_warning=1
-		log "low battery: $batt%"
-	elif [ "$battery_warning" = "1" ]; then
-		# Remove the hint again by redrawing the current image
-		[ -e "$LAST" ] && show_image "$LAST"
-		battery_warning=0
+	[ -z "$batt" ] && batt=$(gasgauge-info -s 2>/dev/null)
+	if [ -z "$batt" ]; then
+		batt=$(cat "$YOSHI/battery_capacity" 2>/dev/null)
 	fi
+	# "85%" -> 85 (no tr -cd, BusyBox 1.7 on the Kindle 4 is very limited)
+	batt=${batt%%%*}
+	case "$batt" in
+		''|*[!0-9]*) batt="" ;;
+	esac
+
+	charging=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)
+	if [ -z "$charging" ]; then
+		# Battery current in mA, positive while charging
+		current=$(cat "$YOSHI/battery_current" 2>/dev/null)
+		case "$current" in
+			[1-9]*) charging=1 ;;
+			*) charging=0 ;;
+		esac
+	fi
+}
+
+# Show the battery level at the bottom left (landscape), with a charging
+# hint when low. eips text is always portrait, so the line is assembled from
+# image tiles. Redrawn every cycle, since a new image overwrites it.
+show_battery() {
+	read_battery
+	if [ -z "$batt" ]; then
+		log "battery level unavailable"
+		return
+	fi
+
+	if [ "$batt" -lt $EMPTY_BATTERY ] && [ "$charging" != "1" ]; then
+		log "battery empty: $batt%"
+		show_image "$DIR/battery/empty.png"
+		# Redraw the schedule once the Kindle is charged again
+		rm -f "$LAST"
+		return
+	fi
+
+	if [ "$charging" = "1" ]; then
+		suffix=charging
+	elif [ "$batt" -lt $LOW_BATTERY ]; then
+		suffix=low
+		log "low battery: $batt%"
+	else
+		suffix=none
+	fi
+
+	# Right to left, every tile paints white over the area left of itself
+	draw_tile $suffix
+	draw_tile pct
+	digits=$(printf '%3s' "$batt" | tr ' ' '_')
+	for cell in 7 6 5; do
+		ch=${digits#${digits%?}}
+		digits=${digits%?}
+		[ "$ch" = "_" ] && ch=sp
+		draw_tile "$cell-$ch"
+	done
+	draw_tile akku
 }
 
 # Program RTC wake alarm and suspend to RAM
@@ -192,7 +250,6 @@ suspend_for() {
 }
 
 failures=0
-battery_warning=0
 log "loop started"
 # Always draw on the first cycle, even if the image has not changed
 rm -f "$LAST"
@@ -207,7 +264,7 @@ while true; do
 		[ -e "$DIR/STAY_AWAKE" ] && enter_maintenance
 	fi
 
-	show_battery_warning
+	show_battery
 	wifi_off
 	suspend_for "$(seconds_to_next_update)"
 done
